@@ -232,7 +232,7 @@ uint16_t kvmPort = KVM_DEFAULT_PORT;
 String kvmAllowedIp = "";
 
 uint16_t usbVendorId = 0x303A;
-uint16_t usbProductId = 0x0002;
+uint16_t usbProductId = 0x8002;
 String usbVendorName = "Espressif";
 String usbProductName = "ESP32-S3 HID Console";
 
@@ -2048,6 +2048,7 @@ bool loadSettingsNVS() {
   kvmAllowedIp = prefs.getString("kvm_ip", kvmAllowedIp);
   usbVendorId = prefs.getUShort("usb_vid", usbVendorId);
   usbProductId = prefs.getUShort("usb_pid", usbProductId);
+  if (usbProductId == 0x0002) usbProductId = 0x8002; // Auto-migrate from legacy JTAG/CDC PID to HID composite PID
   usbVendorName = prefs.getString("usb_vn", usbVendorName);
   usbProductName = prefs.getString("usb_pn", usbProductName);
   usbMscEnabled = prefs.getBool("usb_msc", usbMscEnabled);
@@ -2100,6 +2101,7 @@ void loadSettings() {
           uint16_t parsed = usbProductId;
           if (parseUint16JsonValue(doc["usb_pid"], parsed)) usbProductId = parsed;
         }
+        if (usbProductId == 0x0002) usbProductId = 0x8002;
         if (doc.containsKey("usb_vendor_name")) usbVendorName = doc["usb_vendor_name"].as<String>();
         if (doc.containsKey("usb_product_name")) usbProductName = doc["usb_product_name"].as<String>();
         if (doc.containsKey("usb_msc_enabled")) usbMscEnabled = doc["usb_msc_enabled"].as<bool>();
