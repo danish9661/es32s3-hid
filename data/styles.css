@@ -1312,23 +1312,9 @@ select.input {
 
 /* ===========================
    RESPONSIVE
+/* ===========================
+   SEGMENTED SPEED CONTROL
    =========================== */
-@media (max-width: 768px) {
-  .editor-grid {
-    grid-template-columns: 1fr;
-  }
-  .topbar {
-    padding: 10px 14px;
-  }
-  .content {
-    padding: 12px;
-  }
-  .keyboard-65 {
-    font-size: 10px;
-  }
-}
-
-/* Segmented speed preset control */
 .speed-seg-wrap {
   margin: 12px 0 8px 0;
   width: 100%;
@@ -1422,15 +1408,6 @@ select.input {
   grid-template-columns: repeat(2, 1fr);
   gap: 16px 28px;
   margin: 14px 0 6px 0;
-}
-
-@media (max-width: 640px) {
-  .slider-grid {
-    grid-template-columns: 1fr;
-  }
-  .speed-seg-track {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 
 .slider-item {
@@ -1575,4 +1552,389 @@ input:checked + .slider:before {
 
 input:focus + .slider {
   box-shadow: 0 0 1px #00f3ff;
+}
+
+/* ========================================================
+   RESPONSIVE DESIGN: TABLETS (768px to 1024px)
+   ======================================================== */
+@media (max-width: 1024px) {
+  .editor-grid {
+    grid-template-columns: 240px 1fr;
+    gap: 12px;
+  }
+  .content {
+    padding: 14px;
+  }
+  .vault-grid {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  }
+  .network-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ========================================================
+   RESPONSIVE DESIGN: MOBILE PHONES & TABLET PORTRAIT (< 768px)
+   ======================================================== */
+@media (max-width: 768px) {
+  /* Layout & Viewport */
+  html, body {
+    overflow-x: hidden;
+  }
+
+  .layout {
+    min-height: 100vh;
+    padding-bottom: env(safe-area-inset-bottom, 14px);
+  }
+
+  .content {
+    padding: 10px 8px;
+  }
+
+  .panel {
+    padding: 14px 12px;
+    border-radius: var(--radius-sm);
+  }
+
+  /* Topbar Mobile Layout */
+  .topbar {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .brand {
+    font-size: 0.96rem;
+    gap: 6px;
+    letter-spacing: 0.03em;
+  }
+
+  .topbar-right {
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .badge-ver {
+    display: none; /* Hide verbose version strings on mobile to save space */
+  }
+
+  .badge-ip {
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+
+  #run-state {
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+
+  #stop-btn {
+    padding: 5px 12px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    min-height: 32px;
+  }
+
+  #logout-btn {
+    padding: 5px 10px;
+    font-size: 0.8rem;
+    min-height: 32px;
+  }
+
+  /* Navigation Tabs Bar */
+  .tabs {
+    padding: 6px 10px;
+    gap: 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-btn {
+    padding: 6px 12px;
+    font-size: 0.82rem;
+    border-radius: 20px;
+  }
+
+  /* Editor View on Mobile */
+  .editor-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    min-height: auto;
+  }
+
+  .explorer-panel {
+    max-height: 280px;
+    overflow-y: auto;
+  }
+
+  .editor-box .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .editor-box .toolbar button {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 65px;
+    padding: 7px 8px;
+    font-size: 0.82rem;
+    justify-content: center;
+  }
+
+  .editor-meta {
+    width: 100%;
+    margin-left: 0;
+    margin-top: 4px;
+    font-size: 11px;
+  }
+
+  .editor-textarea {
+    min-height: 300px;
+    font-size: 13.5px;
+    padding: 10px;
+    line-height: 1.45;
+  }
+
+  /* Remote & Live Text View on Mobile */
+  .remote-grid {
+    grid-template-columns: repeat(auto-fill, minmax(75px, 1fr));
+    gap: 6px;
+  }
+
+  .remote-grid .key {
+    min-height: 42px;
+    padding: 8px 4px;
+    font-size: 0.82rem;
+  }
+
+  .custom-builder {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .custom-builder .input {
+    width: 100%;
+  }
+
+  .custom-builder button {
+    width: 100%;
+    padding: 9px;
+  }
+
+  /* Virtual Touchpad */
+  .mouse-trackpad,
+  .trackpad {
+    height: 220px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    border-radius: var(--radius-sm);
+  }
+
+  /* 65% Virtual Keyboard on Mobile: Smooth Horizontal Scroll */
+  .keyboard-65,
+  #keyboard-65 {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 0 10px 0;
+    width: 100%;
+  }
+
+  .vk-board {
+    min-width: 680px;
+    padding: 10px;
+    gap: 4px;
+    margin: 8px 0;
+  }
+
+  .vk-row {
+    gap: 4px;
+  }
+
+  .vk-key {
+    min-height: 36px;
+    font-size: 0.78rem;
+    padding: 2px 4px;
+  }
+
+  .modifier-locks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
+    gap: 6px;
+  }
+
+  .mod-lock,
+  #release-all-keys-btn {
+    padding: 8px 6px;
+    font-size: 0.8rem;
+    text-align: center;
+    justify-content: center;
+  }
+
+  /* Mouse Click Buttons Toolbar */
+  .mouse-box .toolbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .mouse-box .toolbar button {
+    width: 100%;
+    padding: 10px;
+    font-size: 0.88rem;
+    justify-content: center;
+  }
+
+  /* Absolute Mouse Mode */
+  .abs-canvas {
+    height: 220px;
+    max-width: 100%;
+  }
+
+  .abs-coord-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .abs-coord-row span {
+    grid-column: 1 / -1;
+    text-align: center;
+    margin-bottom: 4px;
+  }
+
+  /* Vault & Passkey Mobile Layout */
+  .vault-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .vault-top-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+  }
+
+  #vault-search-input {
+    flex: 1 1 100%;
+    max-width: 100% !important;
+  }
+
+  .vault-top-actions button {
+    flex: 1 1 calc(50% - 4px);
+    justify-content: center;
+  }
+
+  .vault-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .network-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .network-head > div:last-child {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .network-head > div:last-child button {
+    flex: 1 1 calc(50% - 4px);
+    justify-content: center;
+  }
+
+  /* Settings Mobile Layout */
+  .speed-seg-track {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .speed-seg-btn {
+    font-size: 0.78rem;
+    padding: 8px 4px;
+  }
+
+  .slider-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .network-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .system-version-card {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .settings-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .settings-actions button {
+    width: 100%;
+    padding: 10px;
+  }
+
+  /* Modals on Mobile */
+  .modal-card {
+    width: calc(100vw - 20px) !important;
+    max-width: 100% !important;
+    padding: 14px 12px;
+    margin: 10px auto;
+  }
+
+  .modal-head h3 {
+    font-size: 1.05rem;
+  }
+}
+
+/* ========================================================
+   EXTRA SMALL MOBILE SCREENS (< 420px)
+   ======================================================== */
+@media (max-width: 420px) {
+  .topbar {
+    padding: 8px 10px;
+  }
+
+  .brand {
+    font-size: 0.9rem;
+  }
+
+  .tabs {
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .tab-btn {
+    padding: 5px 9px;
+    font-size: 0.78rem;
+  }
+
+  .remote-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .speed-seg-track {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
