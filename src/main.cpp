@@ -8,6 +8,7 @@
 #include <Adafruit_NeoPixel.h>
 #include <Update.h>
 #include <ESPmDNS.h>
+#include <DNSServer.h>
 #include <Preferences.h>
 #include "USB.h"
 #include "USBMSC.h"
@@ -405,6 +406,8 @@ AsyncWebServer server(80);
 Adafruit_NeoPixel pixels(NUMPIXELS, 48, NEO_RGB + NEO_KHZ800);
 Adafruit_NeoPixel pixels_alt(NUMPIXELS, 38, NEO_RGB + NEO_KHZ800);
 WiFiUDP kvmUdp;
+DNSServer dnsServer;
+bool dnsServerRunning = false;
 
 char *psramBuffer = nullptr;
 size_t bufferIndex = 0;
@@ -2421,7 +2424,10 @@ void hidRealtimeTask(void *parameter) {
 }
 
 void typeTextInternal(size_t startIndex, size_t length) {
-  if (!psramBuffer || startIndex >= BUFFER_SIZE) return;
+  if (!psramBuffer || startIndex >= BUFFER_SIZE || !Keyboard) {
+    scriptProgressPercent = 0;
+    return;
+  }
 
   size_t safeLength = length;
   if (startIndex + safeLength > BUFFER_SIZE) {
@@ -2435,31 +2441,142 @@ void typeTextInternal(size_t startIndex, size_t length) {
 
   int sincePause = 0;
   for (size_t i = 0; i < safeLength; i++) {
-    if (stopScriptFlag) {
+    if (stopScriptFlag || !Keyboard) {
       scriptProgressPercent = 0;
       return;
     }
 
     char c = psramBuffer[startIndex + i];
-    if(Keyboard) Keyboard->write(static_cast<uint8_t>(c));
 
-    // FIX: vTaskDelay yields to RTOS scheduler; stopScriptFlag is checked
-    // immediately after each char rather than blocking Core 1 hard.
-    if (charDelay > 0) vTaskDelay(pdMS_TO_TICKS(charDelay));
+    // Normalize CRLF to single LF to prevent double enters
+    if (c == '\r') {
+      if (i + 1 < safeLength && psramBuffer[startIndex + i + 1] == '\n') {
+        continue; // Skip \r in \r\n, let \n handle the newline cleanly
+      }
+      c = '\n';
+    }
 
-    // FIX: progress counter now synced to burstChars (batchSize)
+    // Map common non-ASCII/smart punctuation and Unicode/LaTeX math symbols to standard ASCII
+    uint8_t u8 = static_cast<uint8_t>(c);
+    if (u8 >= 0x80) {
+      // 3-byte UTF-8 sequences (0xE2 ...)
+      if (u8 == 0xE2 && i + 2 < safeLength) {
+        uint8_t b2 = static_cast<uint8_t>(psramBuffer[startIndex + i + 1]);
+        uint8_t b3 = static_cast<uint8_t>(psramBuffer[startIndex + i + 2]);
+        if (b2 == 0x80) {
+          if (b3 == 0x9C || b3 == 0x9D) { c = '"'; i += 2; }       // Smart double quotes “ ”
+          else if (b3 == 0x98 || b3 == 0x99) { c = '\''; i += 2; } // Smart single quotes ‘ ’
+          else if (b3 == 0x93 || b3 == 0x94) { c = '-'; i += 2; }  // En/Em dash – —
+          else if (b3 == 0xA6) { if (Keyboard) Keyboard->print("..."); i += 2; continue; } // …
+          else if (b3 == 0xA2) { c = '*'; i += 2; }                // Bullet •
+        } else if (b2 == 0x86) {
+          if (b3 == 0x92) { if (Keyboard) Keyboard->print("->"); i += 2; continue; }       // →
+          else if (b3 == 0x90) { if (Keyboard) Keyboard->print("<-"); i += 2; continue; }  // ←
+          else if (b3 == 0x94) { if (Keyboard) Keyboard->print("<->"); i += 2; continue; } // ↔
+          else if (b3 == 0x9D) { if (Keyboard) Keyboard->print("=>"); i += 2; continue; }  // ⇒
+        } else if (b2 == 0x88) {
+          if (b3 == 0x91) { if (Keyboard) Keyboard->print("sum"); i += 2; continue; }      // ∑
+          else if (b3 == 0xAB) { if (Keyboard) Keyboard->print("prod"); i += 2; continue; }// ∏
+          else if (b3 == 0x9A) { if (Keyboard) Keyboard->print("sqrt"); i += 2; continue; }// √
+          else if (b3 == 0x9E) { if (Keyboard) Keyboard->print("inf"); i += 2; continue; } // ∞
+          else if (b3 == 0xAB) { if (Keyboard) Keyboard->print("int"); i += 2; continue; } // ∫
+          else if (b3 == 0x88) { if (Keyboard) Keyboard->print("in"); i += 2; continue; }  // ∈
+          else if (b3 == 0x89) { if (Keyboard) Keyboard->print("!in"); i += 2; continue; } // ∉
+          else if (b3 == 0xA7) { if (Keyboard) Keyboard->print("AND"); i += 2; continue; } // ∧
+          else if (b3 == 0xA8) { if (Keyboard) Keyboard->print("OR"); i += 2; continue; }  // ∨
+          else if (b3 == 0xA9) { if (Keyboard) Keyboard->print("CAP"); i += 2; continue; } // ∩
+          else if (b3 == 0xAA) { if (Keyboard) Keyboard->print("CUP"); i += 2; continue; } // ∪
+          else if (b3 == 0xBC) { if (Keyboard) Keyboard->print("!="); i += 2; continue; }  // ≠
+          else if (b3 == 0x98) { if (Keyboard) Keyboard->print("~="); i += 2; continue; }  // ≈
+        } else if (b2 == 0x89) {
+          if (b3 == 0xA4) { if (Keyboard) Keyboard->print("<="); i += 2; continue; }       // ≤
+          else if (b3 == 0xA5) { if (Keyboard) Keyboard->print(">="); i += 2; continue; }  // ≥
+          else if (b3 == 0x81) { if (Keyboard) Keyboard->print("=="); i += 2; continue; }  // ≡
+        } else if (b2 == 0x82) {
+          if (b3 == 0xAC) { if (Keyboard) Keyboard->print("EUR"); i += 2; continue; }      // €
+        }
+      }
+      // 2-byte UTF-8 sequences (0xC2, 0xC3, 0xCE, 0xCF ...)
+      else if (i + 1 < safeLength) {
+        uint8_t b2 = static_cast<uint8_t>(psramBuffer[startIndex + i + 1]);
+        if (u8 == 0xC2) {
+          if (b2 == 0xA0) { c = ' '; i += 1; }                                             // Non-breaking space
+          else if (b2 == 0xB1) { if (Keyboard) Keyboard->print("+/-"); i += 1; continue; } // ±
+          else if (b2 == 0xB2) { if (Keyboard) Keyboard->print("^2"); i += 1; continue; }  // ²
+          else if (b2 == 0xB3) { if (Keyboard) Keyboard->print("^3"); i += 1; continue; }  // ³
+          else if (b2 == 0xB9) { if (Keyboard) Keyboard->print("^1"); i += 1; continue; }  // ¹
+          else if (b2 == 0xB0) { if (Keyboard) Keyboard->print("deg"); i += 1; continue; } // °
+          else if (b2 == 0xA9) { if (Keyboard) Keyboard->print("(c)"); i += 1; continue; } // ©
+          else if (b2 == 0xAE) { if (Keyboard) Keyboard->print("(r)"); i += 1; continue; } // ®
+          else if (b2 == 0xA3) { if (Keyboard) Keyboard->print("GBP"); i += 1; continue; } // £
+          else if (b2 == 0xA5) { if (Keyboard) Keyboard->print("JPY"); i += 1; continue; } // ¥
+        } else if (u8 == 0xC3) {
+          if (b2 == 0x97) { c = '*'; i += 1; }                                             // ×
+          else if (b2 == 0xB7) { c = '/'; i += 1; }                                        // ÷
+        } else if (u8 == 0xCE) {
+          // Greek letters (Uppercase: 0x91-0xA9, Lowercase: 0xB1-0xBF)
+          if (b2 == 0x93) { if (Keyboard) Keyboard->print("GAMMA"); i += 1; continue; }   // Γ
+          else if (b2 == 0x94) { if (Keyboard) Keyboard->print("DELTA"); i += 1; continue;}// Δ
+          else if (b2 == 0x98) { if (Keyboard) Keyboard->print("THETA"); i += 1; continue;}// Θ
+          else if (b2 == 0x9B) { if (Keyboard) Keyboard->print("LAMBDA"); i += 1; continue;}// Λ
+          else if (b2 == 0x9E) { if (Keyboard) Keyboard->print("XI"); i += 1; continue; }  // Ξ
+          else if (b2 == 0xA0) { if (Keyboard) Keyboard->print("PI"); i += 1; continue; }  // Π
+          else if (b2 == 0xA3) { if (Keyboard) Keyboard->print("SIGMA"); i += 1; continue;}// Σ
+          else if (b2 == 0xA6) { if (Keyboard) Keyboard->print("PHI"); i += 1; continue; }  // Φ
+          else if (b2 == 0xA8) { if (Keyboard) Keyboard->print("PSI"); i += 1; continue; }  // Ψ
+          else if (b2 == 0xA9) { if (Keyboard) Keyboard->print("OMEGA"); i += 1; continue;}// Ω
+          else if (b2 == 0xB1) { if (Keyboard) Keyboard->print("alpha"); i += 1; continue; }  // α
+          else if (b2 == 0xB2) { if (Keyboard) Keyboard->print("beta"); i += 1; continue; } // β
+          else if (b2 == 0xB3) { if (Keyboard) Keyboard->print("gamma"); i += 1; continue;} // γ
+          else if (b2 == 0xB4) { if (Keyboard) Keyboard->print("delta"); i += 1; continue;} // δ
+          else if (b2 == 0xB5) { if (Keyboard) Keyboard->print("epsilon"); i += 1; continue;} // ε
+          else if (b2 == 0xB6) { if (Keyboard) Keyboard->print("zeta"); i += 1; continue; }  // ζ
+          else if (b2 == 0xB7) { if (Keyboard) Keyboard->print("eta"); i += 1; continue; }   // η
+          else if (b2 == 0xB8) { if (Keyboard) Keyboard->print("theta"); i += 1; continue; } // θ
+          else if (b2 == 0xBA) { if (Keyboard) Keyboard->print("kappa"); i += 1; continue; } // κ
+          else if (b2 == 0xBB) { if (Keyboard) Keyboard->print("lambda"); i += 1; continue;}// λ
+          else if (b2 == 0xBC) { if (Keyboard) Keyboard->print("mu"); i += 1; continue; }     // μ
+          else if (b2 == 0xBD) { if (Keyboard) Keyboard->print("nu"); i += 1; continue; }     // ν
+          else if (b2 == 0xBE) { if (Keyboard) Keyboard->print("xi"); i += 1; continue; }     // ξ
+          else if (b2 == 0xC0) { if (Keyboard) Keyboard->print("pi"); i += 1; continue; }     // π
+        } else if (u8 == 0xCF) {
+          if (b2 == 0x81) { if (Keyboard) Keyboard->print("rho"); i += 1; continue; }         // ρ
+          else if (b2 == 0x83) { if (Keyboard) Keyboard->print("sigma"); i += 1; continue; } // σ
+          else if (b2 == 0x84) { if (Keyboard) Keyboard->print("tau"); i += 1; continue; }   // τ
+          else if (b2 == 0x86) { if (Keyboard) Keyboard->print("phi"); i += 1; continue; }   // φ
+          else if (b2 == 0x87) { if (Keyboard) Keyboard->print("chi"); i += 1; continue; }   // χ
+          else if (b2 == 0x88) { if (Keyboard) Keyboard->print("psi"); i += 1; continue; }   // ψ
+          else if (b2 == 0x89) { if (Keyboard) Keyboard->print("omega"); i += 1; continue; } // ω
+        }
+      }
+
+      // If still non-ASCII (> 0x7F), skip remaining UTF-8 continuation bytes to prevent corrupt scancodes
+      if (static_cast<uint8_t>(c) >= 0x80) {
+        continue;
+      }
+    }
+
+    if (Keyboard) Keyboard->write(static_cast<uint8_t>(c));
+
+    // Yield to RTOS scheduler or enforce minimum 800us USB polling guard for 100% accuracy
+    if (charDelay > 0) {
+      vTaskDelay(pdMS_TO_TICKS(charDelay));
+    } else {
+      delayMicroseconds(800);
+    }
+
     if (i % (size_t)batchSize == 0 && safeLength > 0) {
       scriptProgressPercent = static_cast<uint8_t>((i * 100) / safeLength);
     }
 
     sincePause++;
-    if (c == '\n' || c == '\r') {
+    if (c == '\n') {
       sincePause = 0;
       if (newlinePause > 0) vTaskDelay(pdMS_TO_TICKS(newlinePause));
     } else if (sincePause >= batchSize) {
       sincePause = 0;
       if (batchPause > 0) vTaskDelay(pdMS_TO_TICKS(batchPause));
-      vTaskDelay(1); // yield to web server task
+      vTaskDelay(1); // yield to web server & networking tasks
     }
   }
   scriptProgressPercent = 0;
@@ -3340,6 +3457,15 @@ String jsonStatus() {
   return json;
 }
 
+void dnsWorkerTask(void *parameter) {
+  for (;;) {
+    if (dnsServerRunning) {
+      dnsServer.processNextRequest();
+    }
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
 void connectWiFi() {
   if (bleFidoEnabled) {
     WiFi.setSleep(WIFI_PS_MIN_MODEM);
@@ -3375,13 +3501,17 @@ void connectWiFi() {
     Serial.println("[WIFI] Running in AP Only mode.");
   }
 
-  Serial.printf("[WIFI] SoftAP IP: %s\n", WiFi.softAPIP().toString().c_str());
-
   if (MDNS.begin("esp32-hid")) {
     MDNS.addService("http", "tcp", 80);
     MDNS.addServiceTxt("http", "tcp", "path", "/");
     Serial.println("[MDNS] Started: http://esp32-hid.local");
   }
+
+  // Start Captive Portal DNS Server on SoftAP
+  dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsServer.start(53, "*", WiFi.softAPIP());
+  dnsServerRunning = true;
+  Serial.printf("[DNS] Captive Portal DNS active on %s:53\n", WiFi.softAPIP().toString().c_str());
 }
 
 bool uiFilesPresent() {
@@ -3399,74 +3529,51 @@ void handlePayloadUpload(
   size_t total,
   bool isRawText
 ) {
-  constexpr uintptr_t STATE_OK = 0;
-  constexpr uintptr_t STATE_REJECTED = 1;
-  constexpr uintptr_t STATE_OVERFLOW = 2;
-
-  if (!hasAccess(request)) return;
-
-  if (index == 0) {
-    uint32_t now = millis();
-    if (isInputLocked && (now - inputLockTimestamp > 5000)) {
-      isInputLocked = false;
-    }
-
-    if (isWorkerBusy || isJobQueued || isInputLocked) {
-      request->_tempObject = reinterpret_cast<void *>(STATE_REJECTED);
-    } else {
-      request->_tempObject = reinterpret_cast<void *>(STATE_OK);
-      bufferIndex = 0;
-      isInputLocked = true;
-      inputLockTimestamp = now;
-      request->onDisconnect([]() {
-        isInputLocked = false;
-      });
-    }
-  }
-
-  uintptr_t state = reinterpret_cast<uintptr_t>(request->_tempObject);
-  if (state == STATE_REJECTED) {
-    if (index + len == total) {
-      request->send(503, "application/json", "{\"error\":\"busy\"}");
+  if (!hasAccess(request)) {
+    if (index == 0) {
+      request->send(401, "application/json", "{\"error\":\"unauthorized\"}");
     }
     return;
   }
 
-  if (!isInputLocked) {
-    if (index + len == total) {
-      request->send(503, "application/json", "{\"error\":\"input-locked\"}");
+  if (index == 0) {
+    if (fidoSecurityKeyMode || !Keyboard) {
+      request->send(400, "application/json", "{\"error\":\"fido_mode\",\"message\":\"Device is in Passkey/YubiKey Mode. Switch to Normal Mode to inject keystrokes.\"}");
+      return;
     }
+
+    if (isWorkerBusy || isJobQueued) {
+      request->send(503, "application/json", "{\"error\":\"busy\",\"message\":\"Keyboard engine is currently typing. Click Stop to cancel.\"}");
+      return;
+    }
+
+    bufferIndex = 0;
+    isInputLocked = true;
+    inputLockTimestamp = millis();
+  }
+
+  if (!isInputLocked) {
     return;
   }
 
   if (bufferIndex + len > BUFFER_SIZE - 1) {
-    request->_tempObject = reinterpret_cast<void *>(STATE_OVERFLOW);
     bufferIndex = 0;
     isInputLocked = false;
-    if (index + len == total) {
-      request->send(413, "application/json", "{\"error\":\"payload-too-large\"}");
-    }
+    request->send(413, "application/json", "{\"error\":\"payload-too-large\",\"message\":\"Payload exceeds memory buffer size.\"}");
     return;
   }
 
   memcpy(psramBuffer + bufferIndex, data, len);
   bufferIndex += len;
 
-  if (index + len == total) {
-    state = reinterpret_cast<uintptr_t>(request->_tempObject);
-    if (state == STATE_OVERFLOW) {
-      request->send(413, "application/json", "{\"error\":\"payload-too-large\"}");
-      return;
-    }
-
+  if (total == 0 || index + len >= total) {
     psramBuffer[bufferIndex] = '\0';
     bool queued = queueJob(bufferIndex, isRawText);
-
     isInputLocked = false;
     if (queued) {
       request->send(200, "application/json", "{\"queued\":true}");
     } else {
-      request->send(503, "application/json", "{\"error\":\"queue-failed\"}");
+      request->send(503, "application/json", "{\"error\":\"queue-failed\",\"message\":\"Failed to queue keystroke job.\"}");
     }
   }
 }
@@ -3489,11 +3596,11 @@ void registerRoutes() {
     if (LittleFS.exists("/styles.css.gz") && request->hasHeader("Accept-Encoding") && request->header("Accept-Encoding").indexOf("gzip") >= 0) {
       AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/styles.css.gz", "text/css");
       response->addHeader("Content-Encoding", "gzip");
-      response->addHeader("Cache-Control", "public, max-age=86400");
+      response->addHeader("Cache-Control", "no-cache, must-revalidate");
       request->send(response);
     } else if (LittleFS.exists("/styles.css")) {
       AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/styles.css", "text/css");
-      response->addHeader("Cache-Control", "public, max-age=86400");
+      response->addHeader("Cache-Control", "no-cache, must-revalidate");
       request->send(response);
     } else {
       request->send(404, "text/plain", "styles.css not found");
@@ -3504,11 +3611,11 @@ void registerRoutes() {
     if (LittleFS.exists("/app.js.gz") && request->hasHeader("Accept-Encoding") && request->header("Accept-Encoding").indexOf("gzip") >= 0) {
       AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/app.js.gz", "application/javascript");
       response->addHeader("Content-Encoding", "gzip");
-      response->addHeader("Cache-Control", "public, max-age=86400");
+      response->addHeader("Cache-Control", "no-cache, must-revalidate");
       request->send(response);
     } else if (LittleFS.exists("/app.js")) {
       AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/app.js", "application/javascript");
-      response->addHeader("Cache-Control", "public, max-age=86400");
+      response->addHeader("Cache-Control", "no-cache, must-revalidate");
       request->send(response);
     } else {
       request->send(404, "text/plain", "app.js not found");
@@ -4009,42 +4116,122 @@ void registerRoutes() {
   server.on("/api/stop", HTTP_POST, [](AsyncWebServerRequest *request) {
     if (!requireAuth(request)) return;
     stopScriptFlag = true;
+    isInputLocked = false;
+    bufferIndex = 0;
+    if (jobQueue) xQueueReset(jobQueue);
+    isJobQueued = false;
+    isWorkerBusy = false;
+    if (Keyboard) Keyboard->releaseAll();
+    if (Mouse) Mouse->release(MOUSE_ALL);
+    if (Consumer) Consumer->release();
+    if (!fidoSecurityKeyMode) {
+      setStatus(0, 255, 0); // Green in Normal Mode
+    }
     request->send(200, "application/json", "{\"stopped\":true}");
   });
 
-  server.on(
-    "/api/run",
-    HTTP_POST,
-    [](AsyncWebServerRequest *request) {
-      if (!requireAuth(request)) return;
-    },
-    nullptr,
+  server.on("/api/run", HTTP_POST, [](AsyncWebServerRequest *request) {}, nullptr,
     [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
-      handlePayloadUpload(request, data, len, index, total, false);
+      if (!requireAuth(request)) return;
+
+      if (fidoSecurityKeyMode || !Keyboard) {
+        request->send(400, "application/json", "{\"error\":\"fido_mode\",\"message\":\"Device is in Passkey/YubiKey Mode. Switch to Normal Mode to inject keystrokes.\"}");
+        return;
+      }
+
+      if (isWorkerBusy || isJobQueued) {
+        request->send(503, "application/json", "{\"error\":\"busy\",\"message\":\"Worker is currently busy typing. Click Stop to cancel.\"}");
+        return;
+      }
+
+      if (index == 0) {
+        bufferIndex = 0;
+      }
+
+      if (bufferIndex + len < BUFFER_SIZE - 1) {
+        memcpy(psramBuffer + bufferIndex, data, len);
+        bufferIndex += len;
+      }
+
+      if (index + len >= total || total == 0) {
+        psramBuffer[bufferIndex] = '\0';
+
+        DynamicJsonDocument doc(4096);
+        if (deserializeJson(doc, psramBuffer, bufferIndex) == DeserializationError::Ok && doc.containsKey("script")) {
+          String toRun = doc["script"].as<String>();
+          size_t copyLen = toRun.length();
+          if (copyLen >= BUFFER_SIZE - 1) copyLen = BUFFER_SIZE - 1;
+          memcpy(psramBuffer, toRun.c_str(), copyLen);
+          psramBuffer[copyLen] = '\0';
+          bufferIndex = copyLen;
+        }
+
+        bool queued = queueJob(bufferIndex, false);
+        if (queued) {
+          request->send(200, "application/json", "{\"queued\":true}");
+        } else {
+          request->send(503, "application/json", "{\"error\":\"busy\",\"message\":\"Worker is currently busy typing. Click Stop to cancel.\"}");
+        }
+      }
     }
   );
 
-  server.on(
-    "/api/live_text",
-    HTTP_POST,
-    [](AsyncWebServerRequest *request) {
-      if (!requireAuth(request)) return;
-    },
-    nullptr,
+  server.on("/api/live_text", HTTP_POST, [](AsyncWebServerRequest *request) {}, nullptr,
     [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
-      handlePayloadUpload(request, data, len, index, total, true);
+      if (!requireAuth(request)) return;
+
+      if (fidoSecurityKeyMode || !Keyboard) {
+        request->send(400, "application/json", "{\"error\":\"fido_mode\",\"message\":\"Device is in Passkey/YubiKey Mode. Switch to Normal Mode to inject keystrokes.\"}");
+        return;
+      }
+
+      if (isWorkerBusy || isJobQueued) {
+        request->send(503, "application/json", "{\"error\":\"busy\",\"message\":\"Worker is currently busy typing. Click Stop to cancel.\"}");
+        return;
+      }
+
+      if (index == 0) {
+        bufferIndex = 0;
+      }
+
+      if (bufferIndex + len < BUFFER_SIZE - 1) {
+        memcpy(psramBuffer + bufferIndex, data, len);
+        bufferIndex += len;
+      }
+
+      if (index + len >= total || total == 0) {
+        psramBuffer[bufferIndex] = '\0';
+
+        DynamicJsonDocument doc(4096);
+        if (deserializeJson(doc, psramBuffer, bufferIndex) == DeserializationError::Ok && doc.containsKey("text")) {
+          String toType = doc["text"].as<String>();
+          size_t copyLen = toType.length();
+          if (copyLen >= BUFFER_SIZE - 1) copyLen = BUFFER_SIZE - 1;
+          memcpy(psramBuffer, toType.c_str(), copyLen);
+          psramBuffer[copyLen] = '\0';
+          bufferIndex = copyLen;
+        }
+
+        bool queued = queueJob(bufferIndex, true);
+        if (queued) {
+          request->send(200, "application/json", "{\"queued\":true}");
+        } else {
+          request->send(503, "application/json", "{\"error\":\"busy\",\"message\":\"Worker is currently busy typing. Click Stop to cancel.\"}");
+        }
+      }
     }
   );
 
   server.on(
     "/api/kbd_event",
     HTTP_POST,
-    [](AsyncWebServerRequest *request) {
-      if (!requireAuth(request)) return;
-    },
+    [](AsyncWebServerRequest *request) {},
     nullptr,
     [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
-      if (!hasAccess(request)) return;
+      if (!hasAccess(request)) {
+        if (index == 0) request->send(401, "application/json", "{\"error\":\"unauthorized\"}");
+        return;
+      }
       if (index + len != total) return;
 
       if (isWorkerBusy || isJobQueued) {
@@ -6029,6 +6216,39 @@ void registerRoutes() {
       request->send(404, "application/json", "{\"ok\":false,\"error\":\"Account not found\"}");
     }
   });
+
+  // Captive Portal Probe Endpoints (Android, iOS, Windows, macOS)
+  auto captiveRedirect = [](AsyncWebServerRequest *request) {
+    if (!uiFilesPresent()) {
+      request->send(500, "text/plain", "Web UI files missing in LittleFS.");
+      return;
+    }
+    if (isSessionAuthorized(request, false)) {
+      request->redirect("/app");
+    } else {
+      request->redirect("/login");
+    }
+  };
+
+  server.on("/generate_204", HTTP_GET, captiveRedirect);
+  server.on("/gen_204", HTTP_GET, captiveRedirect);
+  server.on("/ncsi.txt", HTTP_GET, captiveRedirect);
+  server.on("/hotspot-detect.html", HTTP_GET, captiveRedirect);
+  server.on("/canonical.html", HTTP_GET, captiveRedirect);
+  server.on("/connecttest.txt", HTTP_GET, captiveRedirect);
+  server.on("/redirect", HTTP_GET, captiveRedirect);
+
+  server.onNotFound([](AsyncWebServerRequest *request) {
+    if (request->url().startsWith("/api/")) {
+      request->send(404, "application/json", "{\"error\":\"Not Found\"}");
+      return;
+    }
+    if (isSessionAuthorized(request, false)) {
+      request->redirect("http://" + WiFi.softAPIP().toString() + "/app");
+    } else {
+      request->redirect("http://" + WiFi.softAPIP().toString() + "/login");
+    }
+  });
 }
 
 void setup() {
@@ -6141,6 +6361,7 @@ void setup() {
   xTaskCreatePinnedToCore(duckyWorkerTask, "DuckyWorker", 16384, nullptr, 1, nullptr, 1);
   xTaskCreatePinnedToCore(hidRealtimeTask, "HidRealtime", 8192, nullptr, 2, nullptr, 0);
   xTaskCreatePinnedToCore(kvmNetworkTask, "KvmNetwork", 8192, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(dnsWorkerTask, "DnsWorker", 4096, nullptr, 1, nullptr, 0);
 
   if (bleFidoEnabled) {
     BleFido.begin("ESP32-S3 Passkey");
@@ -6294,6 +6515,10 @@ void loop() {
   static uint32_t lastPrune = 0;
   static uint32_t lastKvmBindRefresh = 0;
   static uint32_t lastMscUpdateCheck = 0;
+
+  if (dnsServerRunning) {
+    dnsServer.processNextRequest();
+  }
 
   checkPhysical2faTrigger();
 

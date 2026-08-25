@@ -1035,16 +1035,26 @@ async function runScript() {
 
   setText("editor-status", "Queueing script...");
   try {
-    const res = await api("/api/run", { method: "POST", body: code });
+    const res = await api("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script: code })
+    });
+
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (_) {}
+
     if (!res.ok) {
-      setText("editor-status", "Device busy or failed to queue.");
+      setText("editor-status", data.message || data.error || `Failed (Status ${res.status})`);
       return;
     }
 
     setText("editor-status", "Script queued.");
     refreshStatus();
-  } catch (_) {
-    setText("editor-status", "Network error while running script.");
+  } catch (err) {
+    setText("editor-status", err.message || "Network error while running script.");
   }
 }
 
@@ -1067,17 +1077,27 @@ async function injectLiveText() {
   qs("inject-btn").disabled = true;
 
   try {
-    const res = await api("/api/live_text", { method: "POST", body: text });
+    const res = await api("/api/live_text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: text })
+    });
+
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (_) {}
+
     if (!res.ok) {
-      setText("remote-status", "Busy or failed to queue text.");
+      setText("remote-status", data.message || data.error || `Failed (Status ${res.status})`);
       return;
     }
 
-    setText("remote-status", "Text queued.");
+    setText("remote-status", "Text queued & typing...");
     qs("live-text").value = "";
     refreshStatus();
-  } catch (_) {
-    setText("remote-status", "Network error while queueing text.");
+  } catch (err) {
+    setText("remote-status", err.message || "Network error while queueing text.");
   } finally {
     qs("inject-btn").disabled = false;
   }
