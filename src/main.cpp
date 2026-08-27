@@ -5619,19 +5619,45 @@ void registerRoutes() {
   server.on("/api/vault/backup/import", HTTP_POST, [](AsyncWebServerRequest *request) {}, nullptr,
     [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
       if (!requireAuth(request)) return;
-      DynamicJsonDocument doc(65536);
-      if (deserializeJson(doc, data, len) != DeserializationError::Ok) {
-        request->send(400, "application/json", "{\"error\":\"Invalid payload\"}");
+
+      if (index == 0) {
+        request->_tempObject = new String();
+        request->onDisconnect([request]() {
+          if (request->_tempObject) {
+            delete reinterpret_cast<String *>(request->_tempObject);
+            request->_tempObject = nullptr;
+          }
+        });
+      }
+
+      String *body = reinterpret_cast<String *>(request->_tempObject);
+      if (!body) {
+        request->send(500, "application/json", "{\"error\":\"Memory allocation failed\"}");
         return;
       }
 
-      String backupBase64 = doc["backupBase64"] | "";
-      String password = doc["password"] | "";
-
-      if (backupBase64.isEmpty()) {
-        request->send(400, "application/json", "{\"error\":\"Missing backup file data\"}");
-        return;
+      for (size_t i = 0; i < len; i++) {
+        body->concat(static_cast<char>(data[i]));
       }
+
+      if (index + len == total) {
+        DynamicJsonDocument doc(65536);
+        DeserializationError err = deserializeJson(doc, *body);
+        delete body;
+        request->_tempObject = nullptr;
+
+        if (err != DeserializationError::Ok) {
+          request->send(400, "application/json", "{\"error\":\"Invalid payload\"}");
+          return;
+        }
+
+        String backupBase64 = doc["backupBase64"] | "";
+        String password = doc["password"] | "";
+
+        if (backupBase64.isEmpty()) {
+          request->send(400, "application/json", "{\"error\":\"Missing backup file data\"}");
+          return;
+        }
 
       // Base64 decode backup
       std::vector<uint8_t> rawBackup;
@@ -5769,6 +5795,7 @@ void registerRoutes() {
 
       logSystem(String("[VAULT] Backup restored successfully: ") + String(restoredTotpCount) + " 2FA/vault items, " + String(restoredPasskeyCount) + " FIDO2 passkeys");
       request->send(200, "application/json", "{\"ok\":true,\"restored_totp\":" + String(restoredTotpCount) + ",\"restored_passkeys\":" + String(restoredPasskeyCount) + "}");
+      }
     }
   );
 
