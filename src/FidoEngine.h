@@ -7,7 +7,9 @@ enum FidoPendingAction {
   FIDO_ACTION_NONE = 0,
   FIDO_ACTION_MAKE_CREDENTIAL,
   FIDO_ACTION_GET_ASSERTION,
-  FIDO_ACTION_RESET
+  FIDO_ACTION_RESET,
+  FIDO_ACTION_U2F_REGISTER,
+  FIDO_ACTION_U2F_AUTHENTICATE
 };
 
 struct FidoRequestContext {
@@ -19,6 +21,9 @@ struct FidoRequestContext {
   String userName;
   String userDisplayName;
   std::vector<std::vector<uint8_t>> allowList;
+  std::vector<uint8_t> u2fChalParam;
+  std::vector<uint8_t> u2fAppParam;
+  std::vector<uint8_t> u2fKeyHandle;
   bool upRequired;
   bool hasPinUvAuth;
   bool requestedCredProps;
@@ -30,11 +35,14 @@ struct FidoRequestContext {
 };
 
 typedef std::function<void(uint8_t statusCode, const uint8_t *cborData, size_t len)> FidoResponseCallback;
+typedef std::function<void(const uint8_t *apduResp, size_t len)> FidoApduResponseCallback;
 typedef std::function<void(uint8_t status)> FidoKeepaliveCallback;
 
 class FidoEngine {
 private:
   bool waitingForTouch;
+  bool u2fTouchActive;
+  bool u2fTouchConfirmed;
   FidoPendingAction pendingAction;
   FidoRequestContext pendingReq;
 
@@ -67,7 +75,22 @@ public:
   FidoEngine();
   void processCbor(const uint8_t *data, size_t len, FidoResponseCallback respCb, FidoKeepaliveCallback keepaliveCb);
 
-  bool isWaitingForTouch() const { return waitingForTouch; }
+  bool isWaitingForTouch() const { return waitingForTouch || u2fTouchActive; }
+  bool isU2fTouchConfirmed() const { return u2fTouchConfirmed; }
+  void startU2fPresence(FidoPendingAction act) {
+    u2fTouchActive = true;
+    u2fTouchConfirmed = false;
+    pendingAction = act;
+    pendingReq.requestTime = millis();
+  }
+  void resetU2fTouch() {
+    u2fTouchActive = false;
+    u2fTouchConfirmed = false;
+    if (pendingAction == FIDO_ACTION_U2F_REGISTER || pendingAction == FIDO_ACTION_U2F_AUTHENTICATE) {
+      pendingAction = FIDO_ACTION_NONE;
+    }
+  }
+
   FidoPendingAction getPendingAction() const { return pendingAction; }
   String getPendingRpId() const { return pendingReq.rpId; }
 

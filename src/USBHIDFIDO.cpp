@@ -1,5 +1,7 @@
 #include "USBHIDFIDO.h"
 #include "YubiKey.h"
+#include "FidoCrypto.h"
+#include "FidoCertificates.h"
 
 #if CONFIG_TINYUSB_HID_ENABLED
 
@@ -318,13 +320,132 @@ void USBHIDFIDO::handleMsg(uint32_t cid, const uint8_t *data, size_t len) {
     return;
   }
   uint8_t ins = (len >= 2) ? data[1] : 0xFF;
-  if (ins == 0x00 && len >= 4) { // U2F_VERSION
+  if (ins == 0x00 && len >= 4) { // U2F_VERSION (0x00)
     const char *ver = "U2F_V2";
     uint8_t resp[8];
     memcpy(resp, ver, 6);
     resp[6] = 0x90; // SW_NO_ERROR
     resp[7] = 0x00;
     sendCtapPacket(cid, CTAPHID_MSG, resp, 8);
+    return;
+  } else if (ins == 0x01 && len >= 7) { // U2F_REGISTER (0x01)
+    const uint8_t *payload = (len >= 69) ? (data + len - 64) : (data + 4);
+    if (len >= 68) {
+      const uint8_t *chalParam = payload;
+      const uint8_t *appParam = payload + 32;
+
+      if (!GlobalFidoEngine.isU2fTouchConfirmed()) {
+        GlobalFidoEngine.startU2fPresence(FIDO_ACTION_U2F_REGISTER);
+        uint8_t resp[] = {0x69, 0x85}; // SW_CONDITIONS_NOT_SATISFIED (U2F touch needed)
+        sendCtapPacket(cid, CTAPHID_MSG, resp, sizeof(resp));
+        return;
+      }
+
+      // User has touched the BOOT button! Complete registration
+      GlobalFidoEngine.resetU2fTouch();
+
+      FidoCredential cred;
+      String rpHex = "";
+      for (int i = 0; i < 32; i++) {
+        char buf[3];
+        snprintf(buf, sizeof(buf), "%02x", appParam[i]);
+        rpHex += buf;
+      }
+      std::vector<uint8_t> emptyUserId;
+      FidoStore::createCredential(rpHex, emptyUserId, "U2F Key", "U2F User", cred, -7);
+
+      std::vector<uint8_t> resp;
+      resp.push_back(0x05); // Reserved byte
+      resp.push_back(0x04);
+      resp.insert(resp.end(), cred.pubKeyX.begin(), cred.pubKeyX.end());
+      resp.insert(resp.end(), cred.pubKeyY.begin(), cred.pubKeyY.end());
+      resp.push_back(static_cast<uint8_t>(cred.credId.size()));
+      resp.insert(resp.end(), cred.credId.begin(), cred.credId.end());
+      resp.insert(resp.end(), YUBIKEY_ATTESTATION_CERT, YUBIKEY_ATTESTATION_CERT + YUBIKEY_ATTESTATION_CERT_LEN);
+
+      std::vector<uint8_t> toSign;
+      toSign.push_back(0x00);
+      toSign.insert(toSign.end(), appParam, appParam + 32);
+      toSign.insert(toSign.end(), chalParam, chalParam + 32);
+      toSign.insert(toSign.end(), cred.credId.begin(), cred.credId.end());
+      toSign.push_back(0x04);
+      toSign.insert(toSign.end(), cred.pubKeyX.begin(), cred.pubKeyX.end());
+      toSign.insert(toSign.end(), cred.pubKeyY.begin(), cred.pubKeyY.end());
+
+      std::vector<uint8_t> attKey(YUBIKEY_ATTESTATION_PRIVKEY, YUBIKEY_ATTESTATION_PRIVKEY + 32);
+      std::vector<uint8_t> sig;
+      FidoStore::signData(attKey, toSign.data(), toSign.size(), sig);
+
+      resp.insert(resp.end(), sig.begin(), sig.end());
+      resp.push_back(0x90);
+      resp.push_back(0x00);
+
+      sendCtapPacket(cid, CTAPHID_MSG, resp.data(), resp.size());
+      return;
+    }
+  } else if (ins == 0x02 && len >= 7) { // U2F_AUTHENTICATE (0x02)
+    uint8_t p1 = data[2]; // 0x07 = check-only, 0x03 = enforce user presence, 0x08 = dont enforce user presence
+    if (len >= 69) {
+      const uint8_t *chalParam = data + 4;
+      const uint8_t *appParam = data + 36;
+      uint8_t khLen = (len >= 69) ? data[68] : 32;
+      const uint8_t *khData = (len >= 69 + khLen) ? (data + 69) : nullptr;
+
+      if (khData && khLen == 32) {
+        std::vector<uint8_t> targetKh(khData, khData + khLen);
+        FidoCredential *cred = FidoStore::findCredential(targetKh);
+
+        if (p1 == 0x07) { // Check-only
+          if (cred) {
+            uint8_t resp[] = {0x69, 0x85}; // SW_CONDITIONS_NOT_SATISFIED (presence needed / key valid)
+            sendCtapPacket(cid, CTAPHID_MSG, resp, sizeof(resp));
+          } else {
+            uint8_t resp[] = {0x6A, 0x80}; // SW_WRONG_DATA (key not found)
+            sendCtapPacket(cid, CTAPHID_MSG, resp, sizeof(resp));
+          }
+          return;
+        }
+
+        if (cred) {
+          if (!GlobalFidoEngine.isU2fTouchConfirmed()) {
+            GlobalFidoEngine.startU2fPresence(FIDO_ACTION_U2F_AUTHENTICATE);
+            uint8_t resp[] = {0x69, 0x85}; // SW_CONDITIONS_NOT_SATISFIED (U2F touch needed)
+            sendCtapPacket(cid, CTAPHID_MSG, resp, sizeof(resp));
+            return;
+          }
+
+          GlobalFidoEngine.resetU2fTouch();
+
+          uint32_t count = FidoStore::getNextGlobalCounter();
+          uint8_t userPresence = 0x01;
+          uint8_t countBytes[4] = {
+            static_cast<uint8_t>((count >> 24) & 0xFF),
+            static_cast<uint8_t>((count >> 16) & 0xFF),
+            static_cast<uint8_t>((count >> 8) & 0xFF),
+            static_cast<uint8_t>(count & 0xFF)
+          };
+
+          std::vector<uint8_t> toSign;
+          toSign.insert(toSign.end(), appParam, appParam + 32);
+          toSign.push_back(userPresence);
+          toSign.insert(toSign.end(), countBytes, countBytes + 4);
+          toSign.insert(toSign.end(), chalParam, chalParam + 32);
+
+          std::vector<uint8_t> sig;
+          FidoStore::signData(cred->privKey, toSign.data(), toSign.size(), sig);
+
+          std::vector<uint8_t> resp;
+          resp.push_back(userPresence);
+          resp.insert(resp.end(), countBytes, countBytes + 4);
+          resp.insert(resp.end(), sig.begin(), sig.end());
+          resp.push_back(0x90);
+          resp.push_back(0x00);
+
+          sendCtapPacket(cid, CTAPHID_MSG, resp.data(), resp.size());
+          return;
+        }
+      }
+    }
   } else if (data[0] == 0x42 || (len >= 2 && data[1] == 0x42)) { // CTAP_READ_CONFIG
     uint8_t getInfoApdu[] = {0x00, 0x1D, 0x00, 0x00, 0x00};
     std::vector<uint8_t> apduResp = YubiKey.processApdu(getInfoApdu, sizeof(getInfoApdu));
@@ -332,11 +453,12 @@ void USBHIDFIDO::handleMsg(uint32_t cid, const uint8_t *data, size_t len) {
       apduResp.resize(apduResp.size() - 2);
     }
     sendCtapPacket(cid, CTAPHID_MSG, apduResp.data(), apduResp.size());
-  } else {
-    // Route APDU (like Select, Calculate, Info) through YubiKey APDU engine
-    std::vector<uint8_t> apduResp = YubiKey.processApdu(data, len);
-    sendCtapPacket(cid, CTAPHID_MSG, apduResp.data(), apduResp.size());
+    return;
   }
+
+  // Route any other APDUs (OATH, PIV, OpenPGP) through YubiKey APDU engine
+  std::vector<uint8_t> apduResp = YubiKey.processApdu(data, len);
+  sendCtapPacket(cid, CTAPHID_MSG, apduResp.data(), apduResp.size());
 }
 
 #endif

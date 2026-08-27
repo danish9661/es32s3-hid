@@ -5,6 +5,8 @@ FidoEngine GlobalFidoEngine;
 
 FidoEngine::FidoEngine()
   : waitingForTouch(false),
+    u2fTouchActive(false),
+    u2fTouchConfirmed(false),
     pendingAction(FIDO_ACTION_NONE),
     enumRpIndex(0),
     enumCredIndex(0) {
@@ -529,7 +531,7 @@ void FidoEngine::executeGetAssertion() {
 
   // Encode final CBOR response
   CborWriter resp;
-  bool hasUser = !cred->userId.empty() || !cred->userName.isEmpty();
+  bool hasUser = !cred->userId.empty();
   resp.writeMap(hasUser ? 4 : 3);
   resp.writeInt(0x01); // 01: credential descriptor
   resp.writeMap(2);
@@ -543,12 +545,10 @@ void FidoEngine::executeGetAssertion() {
   resp.writeBytes(sig.data(), sig.size());
 
   if (hasUser) {
-    resp.writeInt(0x04); // 04: user
-    size_t userKeys = (!cred->userId.empty() ? 1 : 0) + (!cred->userName.isEmpty() ? 1 : 0);
+    resp.writeInt(0x04); // 04: user entity
+    size_t userKeys = 1 + (!cred->userName.isEmpty() ? 1 : 0);
     resp.writeMap(userKeys);
-    if (!cred->userId.empty()) {
-      resp.writeText("id"); resp.writeBytes(cred->userId.data(), cred->userId.size());
-    }
+    resp.writeText("id"); resp.writeBytes(cred->userId.data(), cred->userId.size());
     if (!cred->userName.isEmpty()) {
       resp.writeText("name"); resp.writeText(cred->userName.c_str());
     }
@@ -1198,6 +1198,11 @@ void FidoEngine::executeReset() {
 }
 
 void FidoEngine::confirmTouch() {
+  if (u2fTouchActive) {
+    u2fTouchConfirmed = true;
+    u2fTouchActive = false;
+    return;
+  }
   if (!waitingForTouch) return;
   waitingForTouch = false;
 
@@ -1212,6 +1217,8 @@ void FidoEngine::confirmTouch() {
 }
 
 void FidoEngine::cancelPending() {
+  u2fTouchActive = false;
+  u2fTouchConfirmed = false;
   if (waitingForTouch) {
     waitingForTouch = false;
     sendResponse(CTAP2_ERR_OPERATION_DENIED, nullptr, 0);
@@ -1220,6 +1227,14 @@ void FidoEngine::cancelPending() {
 }
 
 void FidoEngine::checkTimeout() {
+  if (u2fTouchActive) {
+    if (millis() - pendingReq.requestTime > 28000) {
+      u2fTouchActive = false;
+      u2fTouchConfirmed = false;
+      pendingAction = FIDO_ACTION_NONE;
+    }
+    return;
+  }
   if (!waitingForTouch) return;
 
   static uint32_t lastKeepalive = 0;

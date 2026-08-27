@@ -6404,9 +6404,9 @@ void checkPhysical2faTrigger() {
       lastPulse = millis();
       pulseState = !pulseState;
       if (pulseState) {
-        if (act == FIDO_ACTION_MAKE_CREDENTIAL) {
+        if (act == FIDO_ACTION_MAKE_CREDENTIAL || act == FIDO_ACTION_U2F_REGISTER) {
           setStatus(255, 0, 180); // Neon Electric Magenta / Pink (Registration)
-        } else if (act == FIDO_ACTION_GET_ASSERTION) {
+        } else if (act == FIDO_ACTION_GET_ASSERTION || act == FIDO_ACTION_U2F_AUTHENTICATE) {
           setStatus(0, 255, 255); // Neon Electric Cyan / Blue (Login / Authentication)
         } else if (act == FIDO_ACTION_RESET) {
           setStatus(255, 80, 0);  // Neon Amber / Electric Orange (Factory Reset Warning)

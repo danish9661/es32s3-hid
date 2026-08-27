@@ -689,8 +689,8 @@ std::vector<uint8_t> YubiKeyEngine::processApdu(const uint8_t *apdu, size_t len)
     }
   }
 
-  // 3. YUBICO OTP / KEEPASSXC CHALLENGE-RESPONSE DISPATCH (INS 0x01, 0x30, 0x38)
-  if (currentApplet == APPLET_OTP || ins == 0x01 || ins == 0x30 || ins == 0x38) {
+  // 3. YUBICO OTP / KEEPASSXC CHALLENGE-RESPONSE DISPATCH (INS 0x30, 0x38, or 0x01 in OTP applet)
+  if (currentApplet == APPLET_OTP || (cla == 0x00 && (ins == 0x30 || ins == 0x38))) {
     int targetSlot = (ins == 0x30) ? 1 : 2; // Slot 1 or Slot 2 (KeePassXC default is Slot 2)
     const uint8_t *challengeBytes = data ? data : (apdu + 4);
     size_t challengeLen = data ? dataLen : (len - 4);
