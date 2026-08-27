@@ -5522,7 +5522,8 @@ void registerRoutes() {
       obj["userName"] = c.userName;
       obj["userDisplayName"] = c.userDisplayName;
       obj["signCounter"] = c.signCounter;
-      obj["createdAt"] = c.createdAt;
+      obj["credProtect"] = c.credProtect;
+      obj["algorithm"] = c.algorithm;
 
       auto toHexStr = [](const std::vector<uint8_t> &vec) {
         String h = "";
@@ -5546,6 +5547,7 @@ void registerRoutes() {
     JsonObject fidoSettings = backupDoc.createNestedObject("fido_settings");
     fidoSettings["pin_set"] = FidoStore::isPinSet();
     fidoSettings["emulate_uv"] = FidoStore::getEmulateUv();
+    fidoSettings["global_counter"] = FidoStore::getNextGlobalCounter() - 1;
 
     String jsonStr;
     serializeJson(backupDoc, jsonStr);
@@ -5728,6 +5730,8 @@ void registerRoutes() {
           c.userDisplayName = obj["userDisplayName"] | "";
           c.signCounter = obj["signCounter"] | 0;
           c.createdAt = obj["createdAt"] | 0;
+          c.credProtect = obj["credProtect"] | 1;
+          c.algorithm = obj["algorithm"] | -7;
 
           auto fromHexStr = [](const String &h) {
             std::vector<uint8_t> v;
